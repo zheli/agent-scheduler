@@ -1,0 +1,5 @@
+/bin/
+/agent-scheduler
+*.log
+.DS_Store
+data/

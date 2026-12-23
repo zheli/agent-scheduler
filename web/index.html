@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Scheduler — Scheduled Pi Jobs</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">π</span>
+          <div>
+            <h1>Agent Scheduler</h1>
+            <div class="brand-sub" id="service-meta">Connecting…</div>
+          </div>
+        </div>
+        <nav class="nav-tabs" aria-label="Primary">
+          <button class="nav-tab active" data-view="jobs" type="button">
+            Jobs <span class="tab-count" id="nav-jobs-count">0</span>
+          </button>
+          <button class="nav-tab" data-view="runs" type="button">
+            Runs <span class="tab-count" id="nav-runs-count">0</span>
+          </button>
+        </nav>
+      </div>
+      <div class="topbar-right">
+        <span class="live-pill hidden" id="active-runs-pill">
+          <span class="pulse-dot"></span>
+          <span id="active-runs-text">0 running</span>
+        </span>
+        <button class="btn btn-ghost btn-icon" id="theme-toggle" type="button" title="Toggle light/dark theme" aria-label="Toggle theme">
+          <span id="theme-icon">◐</span>
+        </button>
+        <button class="btn btn-primary" id="new-job-btn" type="button">+ New Job</button>
+      </div>
+    </header>
+
+    <main class="main-content">
+      <section class="stats-row" aria-label="Summary">
+        <div class="stat-card">
+          <div class="stat-label">Scheduled Jobs</div>
+          <div class="stat-value" id="stat-total-jobs">0</div>
+          <div class="stat-sub" id="stat-enabled-jobs">0 enabled</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Active Runs</div>
+          <div class="stat-value" id="stat-active-runs">0</div>
+          <div class="stat-sub" id="stat-pi-version">Pi agent</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Recorded Runs</div>
+          <div class="stat-value" id="stat-total-runs">0</div>
+          <div class="stat-sub" id="stat-tz">Local time</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Next Scheduled Run</div>
+          <div class="stat-value stat-value-sm" id="stat-next-run">—</div>
+          <div class="stat-sub" id="stat-next-job">No enabled jobs</div>
+        </div>
+      </section>
+
+      <!-- JOBS VIEW -->
+      <section id="view-jobs" class="view">
+        <div class="section-header">
+          <div>
+            <h2>Scheduled Jobs</h2>
+            <p class="muted">Crontab-scheduled prompts launched via local <code>pi --mode json</code>.</p>
+          </div>
+          <div class="section-actions">
+            <input type="search" id="jobs-search" class="input input-sm" placeholder="Filter jobs…">
+            <button class="btn btn-ghost btn-sm" id="refresh-jobs-btn" type="button">Refresh</button>
+          </div>
+        </div>
+        <div id="jobs-list" class="jobs-grid"></div>
+        <div id="jobs-empty" class="empty-state hidden">
+          <h3>No scheduled jobs yet</h3>
+          <p class="muted">Create your first job to run Pi automatically on a crontab schedule — for example, a nightly reflection over your agent conversations to improve your skills.</p>
+          <button class="btn btn-primary" id="empty-new-job-btn" type="button">+ Create Job</button>
+        </div>
+      </section>
+
+      <!-- RUNS VIEW -->
+      <section id="view-runs" class="view hidden">
+        <div class="section-header">
+          <div>
+            <h2>Execution History</h2>
+            <p class="muted">Inspect live streaming transcripts, tool calls, token usage, and raw JSONL events.</p>
+          </div>
+          <div class="section-actions">
+            <select id="runs-filter-job" class="input input-sm" aria-label="Filter by job">
+              <option value="">All jobs</option>
+            </select>
+            <select id="runs-filter-status" class="input input-sm" aria-label="Filter by status">
+              <option value="">All statuses</option>
+              <option value="running">Running</option>
+              <option value="succeeded">Succeeded</option>
+              <option value="failed">Failed</option>
+              <option value="canceled">Canceled</option>
+              <option value="timed_out">Timed Out</option>
+              <option value="interrupted">Interrupted</option>
+            </select>
+            <button class="btn btn-ghost btn-sm" id="refresh-runs-btn" type="button">Refresh</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table class="runs-table">
+            <thead>
+              <tr>
+                <th>Status</th>
+                <th>Job</th>
+                <th>Trigger</th>
+                <th>Started</th>
+                <th>Duration</th>
+                <th>Tools</th>
+                <th>Tokens / Cost</th>
+                <th class="col-actions">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="runs-tbody"></tbody>
+          </table>
+          <div id="runs-empty" class="empty-state hidden">
+            <h3>No runs recorded yet</h3>
+            <p class="muted">Trigger any job with <strong>Run Now</strong> or wait for its next cron tick.</p>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- JOB EDITOR MODAL -->
+  <div id="job-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="job-modal-title">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <div>
+          <h2 id="job-modal-title">New Scheduled Job</h2>
+          <p class="muted small" id="job-modal-subtitle">Configure schedule, working directory, prompt, and Pi options.</p>
+        </div>
+        <button class="btn btn-ghost btn-icon" id="job-modal-close" type="button" aria-label="Close">✕</button>
+      </div>
+
+      <form id="job-form" class="modal-body">
+        <input type="hidden" id="job-id">
+
+        <div id="template-bar" class="template-bar">
+          <span class="template-label">Templates:</span>
+          <button type="button" class="chip" data-template="reflection">Daily Agent Reflection</button>
+          <button type="button" class="chip" data-template="repo-audit">Weekly Repo Audit</button>
+          <button type="button" class="chip" data-template="blank">Blank</button>
+        </div>
+
+        <div id="job-form-error" class="alert alert-error hidden"></div>
+
+        <div class="form-grid">
+          <div class="field field-span-2">
+            <label for="job-name">Job Name <span class="req">*</span></label>
+            <input type="text" id="job-name" class="input" required maxlength="120" placeholder="e.g. Daily Agent Reflection & Skill Improvement">
+          </div>
+
+          <div class="field field-span-2">
+            <label for="job-description">Description</label>
+            <input type="text" id="job-description" class="input" placeholder="Short note about what this job automates">
+          </div>
+
+          <div class="field">
+            <label for="job-schedule">Crontab Schedule <span class="req">*</span></label>
+            <input type="text" id="job-schedule" class="input mono" required placeholder="30 3 * * *">
+            <div class="preset-chips">
+              <button type="button" class="chip chip-sm" data-cron="*/30 * * * *">Every 30m</button>
+              <button type="button" class="chip chip-sm" data-cron="0 * * * *">Hourly</button>
+              <button type="button" class="chip chip-sm" data-cron="30 3 * * *">Daily 03:30</button>
+              <button type="button" class="chip chip-sm" data-cron="0 9 * * 1-5">Weekdays 09:00</button>
+              <button type="button" class="chip chip-sm" data-cron="0 4 * * 0">Sun 04:00</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="job-timezone">Timezone</label>
+            <input type="text" id="job-timezone" class="input mono" placeholder="Local" value="Local" list="tz-suggestions">
+            <datalist id="tz-suggestions">
+              <option value="Local"></option>
+              <option value="UTC"></option>
+              <option value="America/Los_Angeles"></option>
+              <option value="America/New_York"></option>
+              <option value="Europe/London"></option>
+              <option value="Europe/Berlin"></option>
+              <option value="Asia/Shanghai"></option>
+              <option value="Asia/Tokyo"></option>
+            </datalist>
+            <label class="checkbox-inline top-gap">
+              <input type="checkbox" id="job-enabled" checked>
+              <span>Schedule enabled</span>
+            </label>
+          </div>
+
+          <div class="field field-span-2">
+            <div id="cron-preview" class="cron-preview muted">Enter a 5-field crontab expression (min hour dom month dow) or @daily / @hourly / @every 30m.</div>
+          </div>
+
+          <div class="field field-span-2">
+            <label for="job-cwd">Working Directory (cwd) <span class="req">*</span></label>
+            <input type="text" id="job-cwd" class="input mono" required placeholder="/home/user/code/my-project or ~">
+          </div>
+
+          <div class="field field-span-2">
+            <label for="job-prompt">Prompt <span class="req">*</span></label>
+            <textarea id="job-prompt" class="input mono" rows="7" required placeholder="Instructions passed to pi --mode json -- <prompt>"></textarea>
+          </div>
+        </div>
+
+        <details class="advanced-section" open>
+          <summary>Pi Agent Options</summary>
+          <div class="form-grid">
+            <div class="field">
+              <label for="job-model">Model (optional)</label>
+              <div class="input-with-btn">
+                <input type="text" id="job-model" class="input mono" list="pi-models-list" placeholder="provider/model or leave default">
+                <button type="button" class="btn btn-ghost btn-sm" id="refresh-models-btn" title="Refresh from pi --list-models">↻</button>
+              </div>
+              <datalist id="pi-models-list"></datalist>
+            </div>
+
+            <div class="field">
+              <label for="job-thinking">Thinking Level</label>
+              <select id="job-thinking" class="input">
+                <option value="">Default (Pi config)</option>
+                <option value="off">off</option>
+                <option value="minimal">minimal</option>
+                <option value="low">low</option>
+                <option value="medium">medium</option>
+                <option value="high">high</option>
+                <option value="xhigh">xhigh</option>
+                <option value="max">max</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="job-tools">Tools Allowlist (<code>--tools</code>)</label>
+              <input type="text" id="job-tools" class="input mono" placeholder="e.g. read,grep,find,ls (blank = default)">
+            </div>
+
+            <div class="field">
+              <label for="job-exclude-tools">Exclude Tools (<code>--exclude-tools</code>)</label>
+              <input type="text" id="job-exclude-tools" class="input mono" placeholder="e.g. bash,write">
+            </div>
+
+            <div class="field field-span-2">
+              <label for="job-skills">Skills (<code>--skill</code>, one path per line)</label>
+              <textarea id="job-skills" class="input mono" rows="2" placeholder="~/.agents/skills/my-skill/SKILL.md"></textarea>
+            </div>
+
+            <div class="field field-span-2">
+              <label for="job-append-system">Append System Prompt (<code>--append-system-prompt</code>)</label>
+              <textarea id="job-append-system" class="input mono" rows="2" placeholder="Extra constraints or context appended to Pi's system prompt"></textarea>
+            </div>
+
+            <div class="field field-span-2 checkbox-row">
+              <label class="checkbox-inline">
+                <input type="checkbox" id="job-approve">
+                <span>Approve project-local files (<code>--approve</code>)</span>
+              </label>
+              <label class="checkbox-inline">
+                <input type="checkbox" id="job-no-session">
+                <span>Ephemeral run, don't save Pi session (<code>--no-session</code>)</span>
+              </label>
+            </div>
+          </div>
+        </details>
+
+        <details class="advanced-section">
+          <summary>Execution, Timeout &amp; Environment</summary>
+          <div class="form-grid">
+            <div class="field">
+              <label for="job-timeout">Timeout (seconds)</label>
+              <input type="number" id="job-timeout" class="input mono" min="10" max="86400" value="1800">
+            </div>
+
+            <div class="field">
+              <label for="job-concurrency">Concurrency Policy</label>
+              <select id="job-concurrency" class="input">
+                <option value="forbid">Forbid overlap (skip if previous run is active)</option>
+                <option value="allow">Allow concurrent runs</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="job-extra-args">Extra Pi CLI Args (one per line)</label>
+              <textarea id="job-extra-args" class="input mono" rows="3" placeholder="--offline"></textarea>
+            </div>
+
+            <div class="field">
+              <label for="job-env">Environment Overrides (<code>KEY=VALUE</code> per line)</label>
+              <textarea id="job-env" class="input mono" rows="3" placeholder="PI_OFFLINE=1"></textarea>
+            </div>
+          </div>
+        </details>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" id="job-cancel-btn">Cancel</button>
+          <button type="submit" class="btn btn-primary" id="job-save-btn">Save Job</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- RUN INSPECTOR DRAWER -->
+  <div id="run-drawer-backdrop" class="drawer-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="drawer-run-title">
+    <div class="drawer">
+      <div class="drawer-header">
+        <div class="drawer-title-group">
+          <div class="drawer-title-row">
+            <span id="drawer-status-badge" class="badge">running</span>
+            <h2 id="drawer-run-title">Run</h2>
+          </div>
+          <div class="mono muted small" id="drawer-run-id"></div>
+        </div>
+        <div class="drawer-actions">
+          <button type="button" class="btn btn-danger btn-sm hidden" id="drawer-cancel-btn">Cancel Run</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="drawer-rerun-btn">Run Job Again</button>
+          <button type="button" class="btn btn-ghost btn-sm hidden" id="drawer-delete-btn">Delete</button>
+          <button type="button" class="btn btn-ghost btn-icon" id="drawer-close-btn" aria-label="Close">✕</button>
+        </div>
+      </div>
+
+      <div class="drawer-meta" id="drawer-meta"></div>
+      <div id="drawer-error" class="alert alert-error hidden"></div>
+
+      <div class="drawer-tabs">
+        <div class="subtabs">
+          <button type="button" class="subtab active" data-run-tab="transcript">Transcript</button>
+          <button type="button" class="subtab" data-run-tab="raw">Raw JSONL <span class="tab-count" id="raw-event-count">0</span></button>
+          <button type="button" class="subtab" data-run-tab="config">Prompt &amp; Command</button>
+        </div>
+        <div class="drawer-tab-right">
+          <label class="checkbox-inline small" id="follow-wrap">
+            <input type="checkbox" id="follow-stream" checked>
+            <span>Follow live</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="drawer-body" id="drawer-body">
+        <div id="run-tab-transcript" class="run-tab-panel">
+          <div id="transcript-feed" class="transcript-feed"></div>
+        </div>
+
+        <div id="run-tab-raw" class="run-tab-panel hidden">
+          <div class="raw-toolbar">
+            <input type="search" id="raw-search" class="input input-sm" placeholder="Filter JSONL events…">
+            <button type="button" class="btn btn-ghost btn-sm" id="copy-raw-btn">Copy JSONL</button>
+          </div>
+          <pre id="raw-jsonl" class="code-block"></pre>
+        </div>
+
+        <div id="run-tab-config" class="run-tab-panel hidden">
+          <div class="config-block">
+            <div class="config-block-header">
+              <strong>CLI Command</strong>
+              <button type="button" class="btn btn-ghost btn-sm" id="copy-cmd-btn">Copy Command</button>
+            </div>
+            <pre id="config-command" class="code-block"></pre>
+          </div>
+          <div class="config-block">
+            <div class="config-block-header">
+              <strong>Working Directory</strong>
+            </div>
+            <pre id="config-cwd" class="code-block"></pre>
+          </div>
+          <div class="config-block">
+            <div class="config-block-header">
+              <strong>Prompt</strong>
+              <button type="button" class="btn btn-ghost btn-sm" id="copy-prompt-btn">Copy Prompt</button>
+            </div>
+            <pre id="config-prompt" class="code-block"></pre>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>
